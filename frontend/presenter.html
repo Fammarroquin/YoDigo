@@ -75,13 +75,18 @@
           <button class="btn-primary btn-sm" onclick="nextSlide()">Siguiente →</button>
         </div>
       </div>
-      <div id="slide-display" class="slide-display"></div>
-      <div class="responses-panel">
-        <h3>Respuestas: <span id="response-count">0</span></h3>
-        <div id="responses-display"></div>
+
+      <div class="presenting-layout">
+        <div id="slide-display" class="slide-display"></div>
+        <div class="responses-panel">
+          <div class="responses-panel-header">
+            <h3>Respuestas en vivo: <span id="response-count">0</span></h3>
+            <button class="btn-secondary btn-sm" onclick="showResults()">🔄 Actualizar</button>
+          </div>
+          <div id="responses-display"></div>
+        </div>
       </div>
     </div>
-
   </main>
 
   <script src="js/api.js"></script>
@@ -177,88 +182,152 @@
     }
 
     // ── SLIDES ───────────────────────────────────────────────
-    function renderSlide() {
-      const slide = currentSlides[currentSlideIndex];
-      const total = currentSlides.length;
-      document.getElementById('slide-counter').textContent =
-        `Slide ${currentSlideIndex + 1} / ${total}`;
-
-      const display = document.getElementById('slide-display');
-      display.innerHTML = `
-        <div class="slide-type-badge">${slideTypeLabel(slide.type)}</div>
-        <h2 class="slide-question">${slide.question}</h2>
-        ${slide.type === 'multiple' ? renderOptions(slide.options) : ''}
-        ${slide.media_url ? `<img src="${slide.media_url}" class="slide-media"/>` : ''}
-      `;
-      document.getElementById('responses-display').innerHTML = '';
-      document.getElementById('response-count').textContent = '0';
-    }
-
-    function renderOptions(options) {
-      if (!options) return '';
-      return `<div class="options-grid">
-        ${options.split(',').map((o, i) =>
-          `<div class="option-box option-${i}">${o.trim()}</div>`
-        ).join('')}
-      </div>`;
-    }
-
-    function slideTypeLabel(type) {
-      const labels = {
-        multiple:  'Opción múltiple',
-        open:      'Respuesta abierta',
-        blanks:    'Completar espacios',
-        wordcloud: 'Nube de palabras',
-        drawing:   'Dibujar'
-      };
-      return labels[type] || type;
-    }
-
-    async function prevSlide() {
-      if (currentSlideIndex > 0) {
-        currentSlideIndex--;
-        renderSlide();
-        await Sessions.setSlide(currentSession.id, currentSlides[currentSlideIndex].id);
-      }
-    }
-
-    async function nextSlide() {
-      if (currentSlideIndex < currentSlides.length - 1) {
-        currentSlideIndex++;
-        renderSlide();
-        await Sessions.setSlide(currentSession.id, currentSlides[currentSlideIndex].id);
-      }
-    }
-
-    // ── POLLING ──────────────────────────────────────────────
-    function startPollingParticipants() {
-      pollingInterval = setInterval(async () => {
-        const result = await Responses.get(currentSession.id, null);
-        if (!result.success) return;
-        
-        // Incluir pings y respuestas reales para contar participantes únicos
-        const names = [...new Set(result.data.map(r => r.participant))];
-        document.getElementById('waiting-count').textContent =
-          `${names.length} participante(s) conectado(s)`;
-        document.getElementById('participants-names').innerHTML =
-          names.map(n => `<span class="name-tag">${n}</span>`).join('');
-        document.getElementById('participant-count').textContent =
-          `${names.length} participantes`;
-      }, 3000);
-    }
-
-    function startPollingResponses() {
-      pollingInterval = setInterval(async () => {
+      // ── SLIDES ───────────────────────────────────────────────
+      function renderSlide() {
         const slide = currentSlides[currentSlideIndex];
-        const result = await Responses.count(currentSession.id, slide.id);
-        document.getElementById('response-count').textContent = result.count || 0;
-      }, 2000);
-    }
+        const total = currentSlides.length;
 
-    function stopPolling() {
-      if (pollingInterval) clearInterval(pollingInterval);
-    }
+        document.getElementById('slide-counter').textContent =
+          `Slide ${currentSlideIndex + 1} / ${total}`;
 
+        const display = document.getElementById('slide-display');
+        display.innerHTML = `
+          <div class="slide-type-badge">${slideTypeLabel(slide.type)}</div>
+          ${slide.media_url ? `<img src="${slide.media_url}" class="slide-media"/>` : ''}
+          <h2 class="slide-question">${slide.question}</h2>
+          ${slide.type === 'multiple' ? renderOptions(slide.options, slide.correct) : ''}
+          ${slide.type === 'blanks' ? `<div class="correct-answer-box">✅ Respuesta: <strong>${slide.correct || '—'}</strong></div>` : ''}
+        `;
+
+        document.getElementById('responses-display').innerHTML = '';
+        document.getElementById('response-count').textContent = '0';
+      }
+
+      function renderOptions(options, correct) {
+        if (!options) return '';
+        const colors = ['#e74c3c','#2980b9','#27ae60','#f39c12'];
+        const icons  = ['▲','◆','●','★'];
+        return `<div class="options-grid">
+          ${options.split(',').map((o, i) => `
+            <div class="option-box" style="background:${colors[i]}">
+              <span>${icons[i]}</span>
+              <span>${o.trim()}</span>
+              ${o.trim() === correct ? '<span class="correct-mark">✅</span>' : ''}
+            </div>
+          `).join('')}
+        </div>`;
+      }
+
+      function slideTypeLabel(type) {
+        return { multiple:'Opción múltiple', open:'Respuesta abierta',
+                blanks:'Completar espacios', wordcloud:'Nube de palabras',
+                drawing:'Dibujar' }[type] || type;
+      }
+
+      async function prevSlide() {
+        if (currentSlideIndex > 0) {
+          currentSlideIndex--;
+          renderSlide();
+          await Sessions.setSlide(currentSession.id, currentSlides[currentSlideIndex].id);
+        }
+      }
+
+      async function nextSlide() {
+        if (currentSlideIndex < currentSlides.length - 1) {
+          currentSlideIndex++;
+          renderSlide();
+          await Sessions.setSlide(currentSession.id, currentSlides[currentSlideIndex].id);
+        }
+      }
+
+      // ── RESULTADOS EN TIEMPO REAL ─────────────────────────────
+      async function showResults() {
+        const slide = currentSlides[currentSlideIndex];
+        const result = await Responses.summary(currentSession.id, slide.id);
+        if (!result.success) return;
+
+        const display = document.getElementById('responses-display');
+        const total = result.total || 0;
+        document.getElementById('response-count').textContent = total;
+
+        if (slide.type === 'multiple') {
+          const opts = slide.options ? slide.options.split(',') : [];
+          const colors = ['#e74c3c','#2980b9','#27ae60','#f39c12'];
+          display.innerHTML = `<div class="results-bars">
+            ${opts.map((o, i) => {
+              const count = result.data[o.trim()] || 0;
+              const pct = total > 0 ? Math.round(count / total * 100) : 0;
+              const isCorrect = o.trim() === slide.correct;
+              return `
+                <div class="result-row">
+                  <div class="result-label" style="color:${colors[i]}">
+                    ${o.trim()} ${isCorrect ? '✅' : ''}
+                  </div>
+                  <div class="result-bar-wrap">
+                    <div class="result-bar" style="width:${pct}%;background:${colors[i]}"></div>
+                  </div>
+                  <div class="result-pct">${count} (${pct}%)</div>
+                </div>`;
+            }).join('')}
+          </div>`;
+
+        } else if (slide.type === 'wordcloud') {
+          const words = result.data;
+          display.innerHTML = `<div class="wordcloud-result">
+            ${Object.entries(words).map(([word, count]) => `
+              <span class="wc-word" style="font-size:${Math.min(14 + count * 8, 48)}px;
+                opacity:${Math.min(0.5 + count * 0.2, 1)}">
+                ${word}
+              </span>
+            `).join('')}
+          </div>`;
+
+        } else if (slide.type === 'drawing') {
+          const responses = await Responses.get(currentSession.id, slide.id);
+          display.innerHTML = `<div class="drawings-grid">
+            ${responses.data.map(r => `
+              <div class="drawing-card">
+                <img src="${r.answer}" class="drawing-thumb"/>
+                <small>${r.participant}</small>
+              </div>
+            `).join('')}
+          </div>`;
+
+        } else {
+          display.innerHTML = `<div class="open-results">
+            ${Object.entries(result.data).map(([ans]) => `
+              <div class="open-answer-tag">${ans}</div>
+            `).join('')}
+          </div>`;
+        }
+      }
+
+      // ── POLLING ──────────────────────────────────────────────
+      function startPollingParticipants() {
+        pollingInterval = setInterval(async () => {
+          const result = await Responses.get(currentSession.id, null);
+          if (!result.success) return;
+          const names = [...new Set(result.data.map(r => r.participant))];
+          document.getElementById('waiting-count').textContent =
+            `${names.length} participante(s) conectado(s)`;
+          document.getElementById('participants-names').innerHTML =
+            names.map(n => `<span class="name-tag">${n}</span>`).join('');
+          document.getElementById('participant-count').textContent =
+            `${names.length} participantes`;
+        }, 3000);
+      }
+
+      function startPollingResponses() {
+        pollingInterval = setInterval(async () => {
+          await showResults();
+        }, 2500);
+      }
+
+      function stopPolling() {
+        if (pollingInterval) clearInterval(pollingInterval);
+      }
+
+    
     // ── NAVEGACIÓN ───────────────────────────────────────────
     function showView(id) {
       document.querySelectorAll('.view').forEach(v => v.classList.add('hidden'));
